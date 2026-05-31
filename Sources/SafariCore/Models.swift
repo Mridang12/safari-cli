@@ -128,37 +128,304 @@ public enum NavigationAction: String, Codable, Sendable {
 
 public enum WaitCondition: Equatable, Sendable {
     case selector(String)
+    case element(String)
     case urlContains(String)
     case titleContains(String)
+    case text(String)
+    case loaded
+    case resultsChanged(String)
+    case networkIdle(TimeInterval)
 
     public var label: String {
         switch self {
         case .selector(let selector):
             return "selector \(selector)"
+        case .element(let handle):
+            return "element \(handle)"
         case .urlContains(let text):
             return "url contains \(text)"
         case .titleContains(let text):
             return "title contains \(text)"
+        case .text(let text):
+            return "text \(text)"
+        case .loaded:
+            return "document loaded"
+        case .resultsChanged(let snapshotID):
+            return "results changed since \(snapshotID)"
+        case .networkIdle(let idle):
+            return "network idle for \(idle)s"
         }
+    }
+}
+
+public enum SnapshotType: String, Codable, CaseIterable, Sendable {
+    case all
+    case interactive
+    case links
+    case forms
+    case cards
+    case prices
+    case headings
+}
+
+public enum ExtractType: String, Codable, CaseIterable, Sendable {
+    case links
+    case forms
+    case cards
+    case prices
+    case tables
+}
+
+public enum TextMatchMode: String, Codable, Sendable {
+    case exact
+    case contains
+    case prefix
+    case regex
+}
+
+public struct PageInfo: Codable, Equatable, Sendable {
+    public var title: String
+    public var url: String
+    public var readyState: String
+    public var textSignature: String?
+
+    public init(title: String, url: String, readyState: String, textSignature: String? = nil) {
+        self.title = title
+        self.url = url
+        self.readyState = readyState
+        self.textSignature = textSignature
+    }
+}
+
+public struct ElementRect: Codable, Equatable, Sendable {
+    public var x: Double
+    public var y: Double
+    public var width: Double
+    public var height: Double
+
+    public init(x: Double, y: Double, width: Double, height: Double) {
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+    }
+}
+
+public struct SnapshotElement: Codable, Equatable, Sendable {
+    public var handle: String
+    public var role: String
+    public var tag: String
+    public var text: String
+    public var name: String?
+    public var href: String?
+    public var value: String?
+    public var placeholder: String?
+    public var inputType: String?
+    public var disabled: Bool
+    public var rect: ElementRect?
+    public var selector: String?
+    public var nextActions: [String]
+
+    public init(
+        handle: String,
+        role: String,
+        tag: String,
+        text: String,
+        name: String? = nil,
+        href: String? = nil,
+        value: String? = nil,
+        placeholder: String? = nil,
+        inputType: String? = nil,
+        disabled: Bool = false,
+        rect: ElementRect? = nil,
+        selector: String? = nil,
+        nextActions: [String] = []
+    ) {
+        self.handle = handle
+        self.role = role
+        self.tag = tag
+        self.text = text
+        self.name = name
+        self.href = href
+        self.value = value
+        self.placeholder = placeholder
+        self.inputType = inputType
+        self.disabled = disabled
+        self.rect = rect
+        self.selector = selector
+        self.nextActions = nextActions
+    }
+}
+
+public struct PageSnapshot: Codable, Equatable, Sendable {
+    public var ok: Bool
+    public var tab: TabID
+    public var snapshotID: String
+    public var page: PageInfo
+    public var items: [SnapshotElement]
+    public var warnings: [String]
+    public var nextActions: [String]
+
+    public init(
+        ok: Bool,
+        tab: TabID,
+        snapshotID: String,
+        page: PageInfo,
+        items: [SnapshotElement],
+        warnings: [String],
+        nextActions: [String]
+    ) {
+        self.ok = ok
+        self.tab = tab
+        self.snapshotID = snapshotID
+        self.page = page
+        self.items = items
+        self.warnings = warnings
+        self.nextActions = nextActions
+    }
+}
+
+public struct ExtractResult: Codable, Equatable, Sendable {
+    public var ok: Bool
+    public var tab: TabID
+    public var type: ExtractType
+    public var page: PageInfo
+    public var items: [ExtractItem]
+    public var warnings: [String]
+    public var nextActions: [String]
+
+    public init(
+        ok: Bool,
+        tab: TabID,
+        type: ExtractType,
+        page: PageInfo,
+        items: [ExtractItem],
+        warnings: [String],
+        nextActions: [String]
+    ) {
+        self.ok = ok
+        self.tab = tab
+        self.type = type
+        self.page = page
+        self.items = items
+        self.warnings = warnings
+        self.nextActions = nextActions
+    }
+}
+
+public struct ExtractItem: Codable, Equatable, Sendable {
+    public var handle: String?
+    public var kind: String
+    public var title: String?
+    public var text: String
+    public var href: String?
+    public var price: String?
+    public var rating: String?
+    public var fields: [FormField]?
+    public var rows: [[String: String]]?
+    public var nextActions: [String]
+
+    public init(
+        handle: String?,
+        kind: String,
+        title: String? = nil,
+        text: String,
+        href: String? = nil,
+        price: String? = nil,
+        rating: String? = nil,
+        fields: [FormField]? = nil,
+        rows: [[String: String]]? = nil,
+        nextActions: [String] = []
+    ) {
+        self.handle = handle
+        self.kind = kind
+        self.title = title
+        self.text = text
+        self.href = href
+        self.price = price
+        self.rating = rating
+        self.fields = fields
+        self.rows = rows
+        self.nextActions = nextActions
+    }
+}
+
+public struct FormField: Codable, Equatable, Sendable {
+    public var handle: String
+    public var label: String
+    public var tag: String
+    public var inputType: String?
+    public var placeholder: String?
+    public var value: String?
+    public var required: Bool
+
+    public init(
+        handle: String,
+        label: String,
+        tag: String,
+        inputType: String? = nil,
+        placeholder: String? = nil,
+        value: String? = nil,
+        required: Bool = false
+    ) {
+        self.handle = handle
+        self.label = label
+        self.tag = tag
+        self.inputType = inputType
+        self.placeholder = placeholder
+        self.value = value
+        self.required = required
+    }
+}
+
+public struct TextMatchResult: Codable, Equatable, Sendable {
+    public var ok: Bool
+    public var tab: TabID
+    public var query: String
+    public var match: TextMatchMode
+    public var items: [SnapshotElement]
+    public var warnings: [String]
+    public var nextActions: [String]
+
+    public init(
+        ok: Bool,
+        tab: TabID,
+        query: String,
+        match: TextMatchMode,
+        items: [SnapshotElement],
+        warnings: [String],
+        nextActions: [String]
+    ) {
+        self.ok = ok
+        self.tab = tab
+        self.query = query
+        self.match = match
+        self.items = items
+        self.warnings = warnings
+        self.nextActions = nextActions
     }
 }
 
 public struct ElementText: Codable, Equatable, Sendable {
     public var selector: String?
+    public var element: String?
     public var text: String
 
-    public init(selector: String?, text: String) {
+    public init(selector: String?, element: String? = nil, text: String) {
         self.selector = selector
+        self.element = element
         self.text = text
     }
 }
 
 public struct ElementHTML: Codable, Equatable, Sendable {
     public var selector: String?
+    public var element: String?
     public var html: String
 
-    public init(selector: String?, html: String) {
+    public init(selector: String?, element: String? = nil, html: String) {
         self.selector = selector
+        self.element = element
         self.html = html
     }
 }

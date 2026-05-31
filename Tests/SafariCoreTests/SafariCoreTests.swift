@@ -24,7 +24,7 @@ final class SafariCoreTests: XCTestCase {
     }
 
     func testJavaScriptBuilderEscapesSelectorLiterals() {
-        let script = JavaScriptBuilder.click(selector: #"button[data-label="Go"]"#)
+        let script = JavaScriptBuilder.click(selector: #"button[data-label="Go"]"#, element: nil)
 
         XCTAssertTrue(script.contains(#"button[data-label=\"Go\"]"#))
         XCTAssertTrue(script.contains("document.querySelector"))
@@ -49,7 +49,7 @@ final class SafariCoreTests: XCTestCase {
         ])
         let controller = SafariController(runner: runner)
 
-        let result = try controller.click(tab: TabID(windowIndex: 1, tabIndex: 2), selector: "#go")
+        let result = try controller.click(tab: TabID(windowIndex: 1, tabIndex: 2), selector: "#go", element: nil)
 
         XCTAssertEqual(result.action, "click")
         XCTAssertEqual(runner.calls.count, 1)
@@ -65,7 +65,7 @@ final class SafariCoreTests: XCTestCase {
         let controller = SafariController(runner: runner)
 
         XCTAssertThrowsError(
-            try controller.text(tab: TabID(windowIndex: 1, tabIndex: 1), selector: "#missing")
+            try controller.text(tab: TabID(windowIndex: 1, tabIndex: 1), selector: "#missing", element: nil)
         ) { error in
             XCTAssertEqual(error as? SafariError, .selectorNotFound("#missing"))
         }
@@ -85,6 +85,37 @@ final class SafariCoreTests: XCTestCase {
 
         XCTAssertTrue(result.matched)
         XCTAssertEqual(result.condition, "selector #ready")
+    }
+
+    func testEvaluateThrowsStructuredJavaScriptErrors() {
+        let runner = MockRunner(responses: [
+            #"{"ok":false,"error":"javascript_error","message":"boom"}"#
+        ])
+        let controller = SafariController(runner: runner)
+
+        XCTAssertThrowsError(
+            try controller.evaluate(tab: TabID(windowIndex: 1, tabIndex: 1), script: "throw new Error('boom')", asJSON: true)
+        ) { error in
+            XCTAssertEqual(error as? SafariError, .scriptFailed("boom"))
+        }
+    }
+
+    func testSnapshotDecodesAgentElements() throws {
+        let runner = MockRunner(responses: [
+            #"{"ok":true,"tab":"w1t1","snapshotID":"s1","page":{"title":"Example","url":"https://example.com","readyState":"complete","textSignature":"1"},"items":[{"handle":"e1","role":"link","tag":"a","text":"Example","href":"https://example.com","disabled":false,"nextActions":["click --element e1"]}],"warnings":[],"nextActions":["click --element <handle>"]}"#
+        ])
+        let controller = SafariController(runner: runner)
+
+        let snapshot = try controller.snapshot(
+            tab: TabID(windowIndex: 1, tabIndex: 1),
+            type: .links,
+            maxElements: 10,
+            maxText: 80
+        )
+
+        XCTAssertEqual(snapshot.snapshotID, "s1")
+        XCTAssertEqual(snapshot.items.first?.handle, "e1")
+        XCTAssertEqual(snapshot.items.first?.role, "link")
     }
 }
 

@@ -111,9 +111,16 @@ on run argv
     tell application "Safari"
         if not running then error "Safari is not running."
         set targetTab to tab tabIndex of window windowIndex
+        set resultValue to ""
         set resultValue to do JavaScript jsSource in targetTab
-        if resultValue is missing value then return ""
-        return resultValue as text
+        try
+            if resultValue is missing value then return ""
+        end try
+        try
+            return resultValue as text
+        on error
+            return ""
+        end try
     end tell
 end run
 """#

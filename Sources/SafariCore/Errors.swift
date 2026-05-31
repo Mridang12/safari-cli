@@ -6,6 +6,8 @@ public enum SafariError: Error, Equatable, LocalizedError, Sendable {
     case invalidTabIdentifier(String)
     case noActiveTab
     case selectorNotFound(String)
+    case elementNotFound(String)
+    case ambiguousMatch(String)
     case timeout(String)
     case scriptFailed(String)
     case screenshotFailed(String)
@@ -22,6 +24,10 @@ public enum SafariError: Error, Equatable, LocalizedError, Sendable {
             return "No active Safari tab was found."
         case .selectorNotFound(let selector):
             return "No element matched selector '\(selector)'."
+        case .elementNotFound(let handle):
+            return "No element matched handle '\(handle)'. Run `safari-cli snapshot` again and retry with a fresh handle."
+        case .ambiguousMatch(let message):
+            return message
         case .timeout(let message):
             return message
         case .scriptFailed(let message):
@@ -43,6 +49,10 @@ public enum SafariError: Error, Equatable, LocalizedError, Sendable {
             return "no_active_tab"
         case .selectorNotFound:
             return "selector_not_found"
+        case .elementNotFound:
+            return "element_not_found"
+        case .ambiguousMatch:
+            return "ambiguous_match"
         case .timeout:
             return "timeout"
         case .scriptFailed:

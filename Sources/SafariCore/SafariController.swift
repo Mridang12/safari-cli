@@ -6,10 +6,13 @@ public protocol SafariControlling {
     func activeTab() throws -> SafariTab
     func open(url: String, disposition: OpenDisposition, activate: Bool) throws -> SafariTab?
     func evaluate(tab: TabID, script: String, asJSON: Bool) throws -> String
-    func text(tab: TabID?, selector: String?) throws -> ElementText
-    func html(tab: TabID?, selector: String?) throws -> ElementHTML
-    func click(tab: TabID, selector: String) throws -> ActionResult
-    func type(tab: TabID, selector: String, text: String, clear: Bool, submit: Bool) throws -> ActionResult
+    func snapshot(tab: TabID, type: SnapshotType, maxElements: Int, maxText: Int) throws -> PageSnapshot
+    func extract(tab: TabID, type: ExtractType, maxItems: Int, maxText: Int) throws -> ExtractResult
+    func findText(tab: TabID, text: String, match: TextMatchMode, maxItems: Int, linksOnly: Bool) throws -> TextMatchResult
+    func text(tab: TabID?, selector: String?, element: String?) throws -> ElementText
+    func html(tab: TabID?, selector: String?, element: String?) throws -> ElementHTML
+    func click(tab: TabID, selector: String?, element: String?) throws -> ActionResult
+    func type(tab: TabID, selector: String?, element: String?, text: String, clear: Bool, submit: Bool) throws -> ActionResult
     func wait(tab: TabID?, condition: WaitCondition, timeout: TimeInterval) throws -> WaitResult
     func key(tab: TabID, chord: KeyChord) throws -> ActionResult
     func navigate(tab: TabID, action: NavigationAction) throws -> ActionResult
@@ -50,44 +53,104 @@ public final class SafariController: SafariControlling {
     }
 
     public func evaluate(tab: TabID, script: String, asJSON: Bool) throws -> String {
-        try runJavaScript(tab: tab, source: JavaScriptBuilder.eval(script, wrapAsJSON: asJSON))
+        let result = try runJavaScript(tab: tab, source: JavaScriptBuilder.eval(script, wrapAsJSON: asJSON))
+        if let failure = try? decoder.decode(JavaScriptFailure.self, from: Data(result.utf8)), failure.ok == false {
+            throw SafariError.scriptFailed(failure.message ?? failure.error ?? "JavaScript evaluation failed.")
+        }
+        return result
     }
 
-    public func text(tab: TabID?, selector: String?) throws -> ElementText {
+    public func snapshot(tab: TabID, type: SnapshotType, maxElements: Int, maxText: Int) throws -> PageSnapshot {
+        try decode(
+            PageSnapshot.self,
+            from: runJavaScript(
+                tab: tab,
+                source: JavaScriptBuilder.snapshot(
+                    tab: tab,
+                    type: type,
+                    maxElements: maxElements,
+                    maxText: maxText
+                )
+            )
+        )
+    }
+
+    public func extract(tab: TabID, type: ExtractType, maxItems: Int, maxText: Int) throws -> ExtractResult {
+        try decode(
+            ExtractResult.self,
+            from: runJavaScript(
+                tab: tab,
+                source: JavaScriptBuilder.extract(
+                    tab: tab,
+                    type: type,
+                    maxItems: maxItems,
+                    maxText: maxText
+                )
+            )
+        )
+    }
+
+    public func findText(
+        tab: TabID,
+        text: String,
+        match: TextMatchMode,
+        maxItems: Int,
+        linksOnly: Bool
+    ) throws -> TextMatchResult {
+        try decode(
+            TextMatchResult.self,
+            from: runJavaScript(
+                tab: tab,
+                source: JavaScriptBuilder.findText(
+                    tab: tab,
+                    text: text,
+                    match: match,
+                    maxItems: maxItems,
+                    linksOnly: linksOnly
+                )
+            )
+        )
+    }
+
+    public func text(tab: TabID?, selector: String?, element: String?) throws -> ElementText {
         let target = try tab ?? activeTab().id
         let response = try decodeDOMResponse(
-            runJavaScript(tab: target, source: JavaScriptBuilder.text(selector: selector))
+            runJavaScript(tab: target, source: JavaScriptBuilder.text(selector: selector, element: element))
         )
         guard response.ok, let text = response.text else {
+            try throwDOMFailure(response, selector: selector, element: element)
             throw SafariError.selectorNotFound(selector ?? "document body")
         }
-        return ElementText(selector: selector, text: text)
+        return ElementText(selector: selector, element: element, text: text)
     }
 
-    public func html(tab: TabID?, selector: String?) throws -> ElementHTML {
+    public func html(tab: TabID?, selector: String?, element: String?) throws -> ElementHTML {
         let target = try tab ?? activeTab().id
         let response = try decodeDOMResponse(
-            runJavaScript(tab: target, source: JavaScriptBuilder.html(selector: selector))
+            runJavaScript(tab: target, source: JavaScriptBuilder.html(selector: selector, element: element))
         )
         guard response.ok, let html = response.html else {
+            try throwDOMFailure(response, selector: selector, element: element)
             throw SafariError.selectorNotFound(selector ?? "document documentElement")
         }
-        return ElementHTML(selector: selector, html: html)
+        return ElementHTML(selector: selector, element: element, html: html)
     }
 
-    public func click(tab: TabID, selector: String) throws -> ActionResult {
+    public func click(tab: TabID, selector: String?, element: String?) throws -> ActionResult {
         let response = try decodeDOMResponse(
-            runJavaScript(tab: tab, source: JavaScriptBuilder.click(selector: selector))
+            runJavaScript(tab: tab, source: JavaScriptBuilder.click(selector: selector, element: element))
         )
         guard response.ok else {
-            throw SafariError.selectorNotFound(selector)
+            try throwDOMFailure(response, selector: selector, element: element)
+            throw SafariError.selectorNotFound(selector ?? element ?? "target")
         }
-        return ActionResult(action: "click", tab: tab, success: true, detail: selector)
+        return ActionResult(action: "click", tab: tab, success: true, detail: selector ?? element)
     }
 
     public func type(
         tab: TabID,
-        selector: String,
+        selector: String?,
+        element: String?,
         text: String,
         clear: Bool,
         submit: Bool
@@ -95,13 +158,20 @@ public final class SafariController: SafariControlling {
         let response = try decodeDOMResponse(
             runJavaScript(
                 tab: tab,
-                source: JavaScriptBuilder.type(selector: selector, text: text, clear: clear, submit: submit)
+                source: JavaScriptBuilder.type(
+                    selector: selector,
+                    element: element,
+                    text: text,
+                    clear: clear,
+                    submit: submit
+                )
             )
         )
         guard response.ok else {
-            throw SafariError.selectorNotFound(selector)
+            try throwDOMFailure(response, selector: selector, element: element)
+            throw SafariError.selectorNotFound(selector ?? element ?? "target")
         }
-        return ActionResult(action: "type", tab: tab, success: true, detail: selector)
+        return ActionResult(action: "type", tab: tab, success: true, detail: selector ?? element)
     }
 
     public func wait(tab: TabID?, condition: WaitCondition, timeout: TimeInterval) throws -> WaitResult {
@@ -206,6 +276,21 @@ public final class SafariController: SafariControlling {
         try decode(WaitCheckResponse.self, from: json)
     }
 
+    private func throwDOMFailure(_ response: DOMResponse, selector: String?, element: String?) throws {
+        switch response.error {
+        case "element_not_found":
+            throw SafariError.elementNotFound(element ?? "")
+        case "selector_not_found", "selector not found":
+            throw SafariError.selectorNotFound(selector ?? "")
+        case "ambiguous_match":
+            throw SafariError.ambiguousMatch(response.message ?? "Target matched multiple elements.")
+        case .some(let error):
+            throw SafariError.scriptFailed(response.message ?? error)
+        case .none:
+            return
+        }
+    }
+
     private func parseBounds(_ rawValue: String) throws -> (x: Int, y: Int, width: Int, height: Int) {
         let parts = rawValue.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
         guard parts.count == 4 else {
@@ -251,11 +336,19 @@ public final class SafariController: SafariControlling {
 private struct DOMResponse: Decodable {
     var ok: Bool
     var selector: String?
+    var element: String?
     var text: String?
     var html: String?
     var error: String?
+    var message: String?
 }
 
 private struct WaitCheckResponse: Decodable {
     var ok: Bool
+}
+
+private struct JavaScriptFailure: Decodable {
+    var ok: Bool?
+    var error: String?
+    var message: String?
 }
