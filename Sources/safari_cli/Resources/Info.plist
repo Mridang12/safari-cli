@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>com.openclaw.safari-cli</string>
+	<key>CFBundleName</key>
+	<string>safari-cli</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>safari-cli controls Safari with AppleScript so automation agents can open and interact with web pages.</string>
+</dict>
+</plist>

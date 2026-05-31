@@ -1,0 +1,54 @@
+import Foundation
+
+public enum SafariError: Error, Equatable, LocalizedError, Sendable {
+    case unsupportedPlatform
+    case invalidArgument(String)
+    case invalidTabIdentifier(String)
+    case noActiveTab
+    case selectorNotFound(String)
+    case timeout(String)
+    case scriptFailed(String)
+    case screenshotFailed(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .unsupportedPlatform:
+            return "safari-cli only supports macOS."
+        case .invalidArgument(let message):
+            return message
+        case .invalidTabIdentifier(let value):
+            return "Invalid tab id '\(value)'. Expected a value like w1t2."
+        case .noActiveTab:
+            return "No active Safari tab was found."
+        case .selectorNotFound(let selector):
+            return "No element matched selector '\(selector)'."
+        case .timeout(let message):
+            return message
+        case .scriptFailed(let message):
+            return message
+        case .screenshotFailed(let message):
+            return message
+        }
+    }
+
+    public var code: String {
+        switch self {
+        case .unsupportedPlatform:
+            return "unsupported_platform"
+        case .invalidArgument:
+            return "invalid_argument"
+        case .invalidTabIdentifier:
+            return "invalid_tab_identifier"
+        case .noActiveTab:
+            return "no_active_tab"
+        case .selectorNotFound:
+            return "selector_not_found"
+        case .timeout:
+            return "timeout"
+        case .scriptFailed:
+            return "script_failed"
+        case .screenshotFailed:
+            return "screenshot_failed"
+        }
+    }
+}
