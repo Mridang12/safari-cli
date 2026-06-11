@@ -38,11 +38,19 @@ on safariTabsJSON()
     tell application "Safari"
         if not running then return "[]"
         set rows to {}
+        set observedAt to ""
+        try
+            set observedAt to do shell script "/bin/date -u +%Y-%m-%dT%H:%M:%SZ"
+        end try
 
         repeat with wi from 1 to count of windows
             set activeTabIndex to 0
+            set windowFrontIndex to 0
             try
                 set activeTabIndex to index of current tab of window wi
+            end try
+            try
+                set windowFrontIndex to index of window wi
             end try
 
             repeat with ti from 1 to count of tabs of window wi
@@ -57,9 +65,10 @@ on safariTabsJSON()
                 end try
 
                 set activeText to "false"
-                if wi is 1 and ti is activeTabIndex then set activeText to "true"
+                if windowFrontIndex is 1 and ti is activeTabIndex then set activeText to "true"
                 set tabID to "w" & wi & "t" & ti
-                set rowJSON to "{\"id\":\"" & tabID & "\",\"windowIndex\":" & wi & ",\"tabIndex\":" & ti & ",\"active\":" & activeText & ",\"title\":\"" & my jsonEscape(theTitle) & "\",\"url\":\"" & my jsonEscape(theURL) & "\"}"
+                set fingerprintText to theURL & " | " & theTitle
+                set rowJSON to "{\"id\":\"" & tabID & "\",\"windowIndex\":" & wi & ",\"tabIndex\":" & ti & ",\"active\":" & activeText & ",\"title\":\"" & my jsonEscape(theTitle) & "\",\"url\":\"" & my jsonEscape(theURL) & "\",\"observedAt\":\"" & my jsonEscape(observedAt) & "\",\"fingerprint\":\"" & my jsonEscape(fingerprintText) & "\"}"
                 set end of rows to rowJSON
             end repeat
         end repeat
@@ -95,6 +104,13 @@ on run argv
             else
                 set URL of current tab of window 1 to theURL
             end if
+        end if
+
+        if shouldActivate is "true" then
+            try
+                set index of front window to 1
+            end try
+            activate
         end if
     end tell
 
