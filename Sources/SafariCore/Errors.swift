@@ -5,6 +5,8 @@ public enum SafariError: Error, Equatable, LocalizedError, Sendable {
     case invalidArgument(String)
     case invalidTabIdentifier(String)
     case noActiveTab
+    case staleTab(String)
+    case tabMismatch(String)
     case selectorNotFound(String)
     case elementNotFound(String)
     case ambiguousMatch(String)
@@ -22,6 +24,10 @@ public enum SafariError: Error, Equatable, LocalizedError, Sendable {
             return "Invalid tab id '\(value)'. Expected a value like w1t2."
         case .noActiveTab:
             return "No active Safari tab was found."
+        case .staleTab(let message):
+            return message
+        case .tabMismatch(let message):
+            return message
         case .selectorNotFound(let selector):
             return "No element matched selector '\(selector)'."
         case .elementNotFound(let handle):
@@ -47,6 +53,10 @@ public enum SafariError: Error, Equatable, LocalizedError, Sendable {
             return "invalid_tab_identifier"
         case .noActiveTab:
             return "no_active_tab"
+        case .staleTab:
+            return "stale_tab"
+        case .tabMismatch:
+            return "tab_mismatch"
         case .selectorNotFound:
             return "selector_not_found"
         case .elementNotFound:

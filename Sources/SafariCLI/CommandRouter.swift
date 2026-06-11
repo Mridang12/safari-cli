@@ -88,13 +88,21 @@ public final class CommandRouter {
                 "\(tab.id) \(tab.title)\n\(tab.url)"
             }
 
-        case "eval":
+        case "focus":
             let tab = try requiredTab(in: parsed)
+            let focused = try controller.focus(tab: tab)
+            try verifyTabIfNeeded(focused.id, in: parsed)
+            emit(focused, json: json, pretty: pretty) {
+                "\(focused.id) \(focused.title)\n\(focused.url)"
+            }
+
+        case "eval":
+            let tab = try guardedRequiredTab(in: parsed)
             let script = try requiredValue("js", in: parsed)
             stdout(try controller.evaluate(tab: tab, script: script, asJSON: json))
 
         case "snapshot":
-            let tab = try requiredTab(in: parsed)
+            let tab = try guardedRequiredTab(in: parsed)
             let type = try snapshotType(from: parsed.value("type"))
             let maxElements = try intValue("max-elements", in: parsed, default: 120)
             let maxText = try intValue("max-text", in: parsed, default: 120)
@@ -109,7 +117,7 @@ public final class CommandRouter {
             }
 
         case "extract":
-            let tab = try requiredTab(in: parsed)
+            let tab = try guardedRequiredTab(in: parsed)
             let type = try extractType(from: requiredValue("type", in: parsed))
             let maxItems = try intValue("max-items", in: parsed, default: 80)
             let maxText = try intValue("max-text", in: parsed, default: 160)
@@ -124,7 +132,7 @@ public final class CommandRouter {
 
         case "find-text":
             let result = try controller.findText(
-                tab: requiredTab(in: parsed),
+                tab: guardedRequiredTab(in: parsed),
                 text: requiredValue("text", in: parsed),
                 match: try matchMode(from: parsed.value("match")),
                 maxItems: try intValue("max-items", in: parsed, default: 20),
@@ -136,22 +144,37 @@ public final class CommandRouter {
 
         case "click-text":
             return try runTextAction(parsed, linksOnly: false, json: json, pretty: pretty) { tab, element in
-                try controller.click(tab: tab, selector: nil, element: element.handle)
+                try controller.click(
+                    tab: tab,
+                    selector: nil,
+                    element: element.handle,
+                    confirmDestructive: parsed.flag("confirm-destructive")
+                )
             }
 
         case "open-link":
             if let element = parsed.value("element") {
-                let result = try controller.click(tab: requiredTab(in: parsed), selector: nil, element: element)
+                let result = try controller.click(
+                    tab: guardedRequiredTab(in: parsed),
+                    selector: nil,
+                    element: element,
+                    confirmDestructive: parsed.flag("confirm-destructive")
+                )
                 emit(result, json: json, pretty: pretty) { "\(result.action) ok on \(result.tab)" }
             } else {
                 return try runTextAction(parsed, linksOnly: true, json: json, pretty: pretty) { tab, element in
-                    try controller.click(tab: tab, selector: nil, element: element.handle)
+                    try controller.click(
+                        tab: tab,
+                        selector: nil,
+                        element: element.handle,
+                        confirmDestructive: parsed.flag("confirm-destructive")
+                    )
                 }
             }
 
         case "text":
             let result = try controller.text(
-                tab: optionalTab(in: parsed),
+                tab: guardedOptionalTab(in: parsed),
                 selector: try optionalTargetSelector(in: parsed),
                 element: try optionalTargetElement(in: parsed)
             )
@@ -159,7 +182,7 @@ public final class CommandRouter {
 
         case "html":
             let result = try controller.html(
-                tab: optionalTab(in: parsed),
+                tab: guardedOptionalTab(in: parsed),
                 selector: try optionalTargetSelector(in: parsed),
                 element: try optionalTargetElement(in: parsed)
             )
@@ -167,15 +190,16 @@ public final class CommandRouter {
 
         case "click":
             let result = try controller.click(
-                tab: requiredTab(in: parsed),
+                tab: guardedRequiredTab(in: parsed),
                 selector: try requiredTargetSelectorOrNil(in: parsed),
-                element: try requiredTargetElementOrNil(in: parsed)
+                element: try requiredTargetElementOrNil(in: parsed),
+                confirmDestructive: parsed.flag("confirm-destructive")
             )
             emit(result, json: json, pretty: pretty) { "\(result.action) ok on \(result.tab)" }
 
         case "type":
             let result = try controller.type(
-                tab: requiredTab(in: parsed),
+                tab: guardedRequiredTab(in: parsed),
                 selector: try requiredTargetSelectorOrNil(in: parsed),
                 element: try requiredTargetElementOrNil(in: parsed),
                 text: requiredValue("text", in: parsed),
@@ -186,20 +210,20 @@ public final class CommandRouter {
 
         case "key":
             let chord = try KeyChord.parse(requiredValue("keys", in: parsed))
-            let result = try controller.key(tab: requiredTab(in: parsed), chord: chord)
+            let result = try controller.key(tab: guardedRequiredTab(in: parsed), chord: chord)
             emit(result, json: json, pretty: pretty) { "\(result.action) ok on \(result.tab)" }
 
         case "wait":
             let condition = try waitCondition(from: parsed)
             let timeout = try timeout(from: parsed.value("timeout"))
-            let result = try controller.wait(tab: optionalTab(in: parsed), condition: condition, timeout: timeout)
+            let result = try controller.wait(tab: guardedOptionalTab(in: parsed), condition: condition, timeout: timeout)
             emit(result, json: json, pretty: pretty) {
                 "matched \(result.condition) in \(String(format: "%.2f", result.elapsedSeconds))s"
             }
 
         case "wait-loaded":
             let result = try controller.wait(
-                tab: requiredTab(in: parsed),
+                tab: guardedRequiredTab(in: parsed),
                 condition: .loaded,
                 timeout: try timeout(from: parsed.value("timeout"))
             )
@@ -207,7 +231,7 @@ public final class CommandRouter {
 
         case "wait-text":
             let result = try controller.wait(
-                tab: requiredTab(in: parsed),
+                tab: guardedRequiredTab(in: parsed),
                 condition: .text(requiredValue("text", in: parsed)),
                 timeout: try timeout(from: parsed.value("timeout"))
             )
@@ -215,7 +239,7 @@ public final class CommandRouter {
 
         case "wait-results-changed":
             let result = try controller.wait(
-                tab: requiredTab(in: parsed),
+                tab: guardedRequiredTab(in: parsed),
                 condition: .resultsChanged(requiredValue("since-snapshot", in: parsed)),
                 timeout: try timeout(from: parsed.value("timeout"))
             )
@@ -224,11 +248,43 @@ public final class CommandRouter {
         case "wait-network-idle":
             let idle = try timeout(from: parsed.value("idle") ?? "750ms")
             let result = try controller.wait(
-                tab: requiredTab(in: parsed),
+                tab: guardedRequiredTab(in: parsed),
                 condition: .networkIdle(idle),
                 timeout: try timeout(from: parsed.value("timeout"))
             )
             emit(result, json: json, pretty: pretty) { "network idle in \(String(format: "%.2f", result.elapsedSeconds))s" }
+
+        case "wait-dom-changed":
+            let result = try controller.wait(
+                tab: guardedRequiredTab(in: parsed),
+                condition: .domChanged(requiredValue("since-signature", in: parsed)),
+                timeout: try timeout(from: parsed.value("timeout"))
+            )
+            emit(result, json: json, pretty: pretty) { "DOM changed in \(String(format: "%.2f", result.elapsedSeconds))s" }
+
+        case "wait-modal-open":
+            let result = try controller.wait(
+                tab: guardedRequiredTab(in: parsed),
+                condition: .modalOpen,
+                timeout: try timeout(from: parsed.value("timeout"))
+            )
+            emit(result, json: json, pretty: pretty) { "modal opened in \(String(format: "%.2f", result.elapsedSeconds))s" }
+
+        case "wait-modal-closed":
+            let result = try controller.wait(
+                tab: guardedRequiredTab(in: parsed),
+                condition: .modalClosed,
+                timeout: try timeout(from: parsed.value("timeout"))
+            )
+            emit(result, json: json, pretty: pretty) { "modal closed in \(String(format: "%.2f", result.elapsedSeconds))s" }
+
+        case "wait-cart-count-changed":
+            let result = try controller.wait(
+                tab: guardedRequiredTab(in: parsed),
+                condition: .cartCountChanged(requiredValue("from", in: parsed)),
+                timeout: try timeout(from: parsed.value("timeout"))
+            )
+            emit(result, json: json, pretty: pretty) { "cart count changed in \(String(format: "%.2f", result.elapsedSeconds))s" }
 
         case "screenshot":
             let output = try requiredValue("output", in: parsed)
@@ -236,7 +292,7 @@ public final class CommandRouter {
                 throw SafariError.invalidArgument("Use only one of --tab or --window.")
             }
             let result = try controller.screenshot(
-                tab: optionalTab(in: parsed),
+                tab: guardedOptionalTab(in: parsed),
                 windowIndex: optionalWindow(in: parsed),
                 outputPath: output
             )
@@ -246,11 +302,11 @@ public final class CommandRouter {
             guard let action = NavigationAction(rawValue: parsed.command) else {
                 throw SafariError.invalidArgument("Unknown navigation command '\(parsed.command)'.")
             }
-            let result = try controller.navigate(tab: requiredTab(in: parsed), action: action)
+            let result = try controller.navigate(tab: guardedRequiredTab(in: parsed), action: action)
             emit(result, json: json, pretty: pretty) { "\(result.action) ok on \(result.tab)" }
 
         case "close-tab":
-            let result = try controller.closeTab(tab: requiredTab(in: parsed))
+            let result = try controller.closeTab(tab: guardedRequiredTab(in: parsed))
             emit(result, json: json, pretty: pretty) { "\(result.action) ok on \(result.tab)" }
 
         default:
@@ -267,7 +323,7 @@ public final class CommandRouter {
         pretty: Bool,
         action: (TabID, SnapshotElement) throws -> ActionResult
     ) throws -> Int {
-        let tab = try requiredTab(in: parsed)
+        let tab = try guardedRequiredTab(in: parsed)
         let result = try controller.findText(
             tab: tab,
             text: requiredValue("text", in: parsed),
@@ -316,11 +372,37 @@ public final class CommandRouter {
         try TabID.parse(requiredValue("tab", in: parsed))
     }
 
+    private func guardedRequiredTab(in parsed: ParsedArguments) throws -> TabID {
+        let tab = try requiredTab(in: parsed)
+        try verifyTabIfNeeded(tab, in: parsed)
+        return tab
+    }
+
     private func optionalTab(in parsed: ParsedArguments) throws -> TabID? {
         guard let value = parsed.value("tab") else {
             return nil
         }
         return try TabID.parse(value)
+    }
+
+    private func guardedOptionalTab(in parsed: ParsedArguments) throws -> TabID? {
+        guard let tab = try optionalTab(in: parsed) else {
+            return nil
+        }
+        try verifyTabIfNeeded(tab, in: parsed)
+        return tab
+    }
+
+    private func verifyTabIfNeeded(_ tab: TabID, in parsed: ParsedArguments) throws {
+        let expectedURLContains = parsed.value("expect-url-contains")
+        let expectedTitleContains = parsed.value("expect-title-contains")
+        if expectedURLContains != nil || expectedTitleContains != nil {
+            _ = try controller.verify(
+                tab: tab,
+                expectedURLContains: expectedURLContains,
+                expectedTitleContains: expectedTitleContains
+            )
+        }
     }
 
     private func optionalWindow(in parsed: ParsedArguments) throws -> Int? {
@@ -501,15 +583,16 @@ public final class CommandRouter {
       open --url <url> [--new-tab|--new-window] [--activate] [--json] [--pretty]
       tabs [--json] [--pretty]
       active [--json] [--pretty]
+      focus --tab <id> [--expect-url-contains <text>] [--expect-title-contains <text>] [--json] [--pretty]
       eval --tab <id> --js <script> [--json]
       snapshot --tab <id> [--type all|interactive|links|forms|cards|prices|headings] [--max-elements <n>] [--max-text <n>] [--json] [--pretty]
-      extract --tab <id> --type links|forms|cards|prices|tables [--max-items <n>] [--max-text <n>] [--json] [--pretty]
+      extract --tab <id> --type links|forms|cards|controls|customizations|cart|prices|tables [--max-items <n>] [--max-text <n>] [--json] [--pretty]
       find-text --tab <id> --text <text> [--match exact|contains|prefix|regex] [--links-only] [--json] [--pretty]
-      click-text --tab <id> --text <text> [--match exact|contains|prefix|regex] [--index <n>] [--json] [--pretty]
-      open-link --tab <id> (--text <text>|--element <handle>) [--match exact|contains|prefix|regex] [--index <n>] [--json] [--pretty]
+      click-text --tab <id> --text <text> [--match exact|contains|prefix|regex] [--index <n>] [--confirm-destructive] [--json] [--pretty]
+      open-link --tab <id> (--text <text>|--element <handle>) [--match exact|contains|prefix|regex] [--index <n>] [--confirm-destructive] [--json] [--pretty]
       text [--tab <id>] [--selector <css>|--element <handle>] [--json] [--pretty]
       html [--tab <id>] [--selector <css>|--element <handle>] [--json] [--pretty]
-      click --tab <id> (--selector <css>|--element <handle>) [--json] [--pretty]
+      click --tab <id> (--selector <css>|--element <handle>) [--confirm-destructive] [--json] [--pretty]
       type --tab <id> (--selector <css>|--element <handle>) --text <text> [--clear] [--submit] [--json] [--pretty]
       key --tab <id> --keys <chord> [--json] [--pretty]
       wait [--tab <id>] (--selector <css>|--element <handle>|--url-contains <text>|--title-contains <text>|--text <text>|--loaded|--since-snapshot <id>|--network-idle <duration>) [--timeout <duration>] [--json] [--pretty]
@@ -517,6 +600,10 @@ public final class CommandRouter {
       wait-text --tab <id> --text <text> [--timeout <duration>] [--json] [--pretty]
       wait-results-changed --tab <id> --since-snapshot <id> [--timeout <duration>] [--json] [--pretty]
       wait-network-idle --tab <id> [--idle <duration>] [--timeout <duration>] [--json] [--pretty]
+      wait-dom-changed --tab <id> --since-signature <text> [--timeout <duration>] [--json] [--pretty]
+      wait-modal-open --tab <id> [--timeout <duration>] [--json] [--pretty]
+      wait-modal-closed --tab <id> [--timeout <duration>] [--json] [--pretty]
+      wait-cart-count-changed --tab <id> --from <text> [--timeout <duration>] [--json] [--pretty]
       screenshot --output <path> [--tab <id>|--window <index>] [--json] [--pretty]
       reload --tab <id> [--json] [--pretty]
       back --tab <id> [--json] [--pretty]
@@ -526,6 +613,8 @@ public final class CommandRouter {
     Tab ids come from `safari-cli tabs` and look like w1t2.
     State-changing commands require --tab.
     Use `snapshot --tab <id> --json` to get handles like e17 for follow-up actions.
+    Dense snapshot/extract output is response-budgeted and reports omittedCount when summarized.
+    Page commands accept --expect-url-contains and --expect-title-contains to avoid acting on the wrong tab.
     """
 }
 

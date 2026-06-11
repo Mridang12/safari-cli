@@ -96,6 +96,8 @@ public struct SafariTab: Codable, Equatable, Sendable {
     public var active: Bool
     public var title: String
     public var url: String
+    public var observedAt: String?
+    public var fingerprint: String?
 
     public init(
         id: TabID,
@@ -103,7 +105,9 @@ public struct SafariTab: Codable, Equatable, Sendable {
         tabIndex: Int,
         active: Bool,
         title: String,
-        url: String
+        url: String,
+        observedAt: String? = nil,
+        fingerprint: String? = nil
     ) {
         self.id = id
         self.windowIndex = windowIndex
@@ -111,6 +115,8 @@ public struct SafariTab: Codable, Equatable, Sendable {
         self.active = active
         self.title = title
         self.url = url
+        self.observedAt = observedAt
+        self.fingerprint = fingerprint
     }
 }
 
@@ -133,6 +139,10 @@ public enum WaitCondition: Equatable, Sendable {
     case titleContains(String)
     case text(String)
     case loaded
+    case domChanged(String)
+    case modalOpen
+    case modalClosed
+    case cartCountChanged(String)
     case resultsChanged(String)
     case networkIdle(TimeInterval)
 
@@ -150,6 +160,14 @@ public enum WaitCondition: Equatable, Sendable {
             return "text \(text)"
         case .loaded:
             return "document loaded"
+        case .domChanged(let signature):
+            return "DOM changed since \(signature)"
+        case .modalOpen:
+            return "modal open"
+        case .modalClosed:
+            return "modal closed"
+        case .cartCountChanged(let count):
+            return "cart count changed since \(count)"
         case .resultsChanged(let snapshotID):
             return "results changed since \(snapshotID)"
         case .networkIdle(let idle):
@@ -172,6 +190,9 @@ public enum ExtractType: String, Codable, CaseIterable, Sendable {
     case links
     case forms
     case cards
+    case controls
+    case customizations
+    case cart
     case prices
     case tables
 }
@@ -221,6 +242,7 @@ public struct SnapshotElement: Codable, Equatable, Sendable {
     public var value: String?
     public var placeholder: String?
     public var inputType: String?
+    public var checked: Bool?
     public var disabled: Bool
     public var rect: ElementRect?
     public var selector: String?
@@ -236,6 +258,7 @@ public struct SnapshotElement: Codable, Equatable, Sendable {
         value: String? = nil,
         placeholder: String? = nil,
         inputType: String? = nil,
+        checked: Bool? = nil,
         disabled: Bool = false,
         rect: ElementRect? = nil,
         selector: String? = nil,
@@ -250,6 +273,7 @@ public struct SnapshotElement: Codable, Equatable, Sendable {
         self.value = value
         self.placeholder = placeholder
         self.inputType = inputType
+        self.checked = checked
         self.disabled = disabled
         self.rect = rect
         self.selector = selector
@@ -262,6 +286,9 @@ public struct PageSnapshot: Codable, Equatable, Sendable {
     public var tab: TabID
     public var snapshotID: String
     public var page: PageInfo
+    public var totalCandidateCount: Int?
+    public var omittedCount: Int?
+    public var responseBudgetChars: Int?
     public var items: [SnapshotElement]
     public var warnings: [String]
     public var nextActions: [String]
@@ -271,6 +298,9 @@ public struct PageSnapshot: Codable, Equatable, Sendable {
         tab: TabID,
         snapshotID: String,
         page: PageInfo,
+        totalCandidateCount: Int? = nil,
+        omittedCount: Int? = nil,
+        responseBudgetChars: Int? = nil,
         items: [SnapshotElement],
         warnings: [String],
         nextActions: [String]
@@ -279,6 +309,9 @@ public struct PageSnapshot: Codable, Equatable, Sendable {
         self.tab = tab
         self.snapshotID = snapshotID
         self.page = page
+        self.totalCandidateCount = totalCandidateCount
+        self.omittedCount = omittedCount
+        self.responseBudgetChars = responseBudgetChars
         self.items = items
         self.warnings = warnings
         self.nextActions = nextActions
@@ -290,6 +323,8 @@ public struct ExtractResult: Codable, Equatable, Sendable {
     public var tab: TabID
     public var type: ExtractType
     public var page: PageInfo
+    public var omittedCount: Int?
+    public var responseBudgetChars: Int?
     public var items: [ExtractItem]
     public var warnings: [String]
     public var nextActions: [String]
@@ -299,6 +334,8 @@ public struct ExtractResult: Codable, Equatable, Sendable {
         tab: TabID,
         type: ExtractType,
         page: PageInfo,
+        omittedCount: Int? = nil,
+        responseBudgetChars: Int? = nil,
         items: [ExtractItem],
         warnings: [String],
         nextActions: [String]
@@ -307,6 +344,8 @@ public struct ExtractResult: Codable, Equatable, Sendable {
         self.tab = tab
         self.type = type
         self.page = page
+        self.omittedCount = omittedCount
+        self.responseBudgetChars = responseBudgetChars
         self.items = items
         self.warnings = warnings
         self.nextActions = nextActions
@@ -323,6 +362,21 @@ public struct ExtractItem: Codable, Equatable, Sendable {
     public var rating: String?
     public var fields: [FormField]?
     public var rows: [[String: String]]?
+    public var options: [ChoiceOption]?
+    public var group: String?
+    public var inputType: String?
+    public var value: String?
+    public var checked: Bool?
+    public var state: String?
+    public var required: Bool?
+    public var optional: Bool?
+    public var selected: [String]?
+    public var selectionState: String?
+    public var optionCount: Int?
+    public var omittedOptionCount: Int?
+    public var selectionLimit: String?
+    public var actionRole: String?
+    public var dangerous: Bool?
     public var nextActions: [String]
 
     public init(
@@ -335,6 +389,21 @@ public struct ExtractItem: Codable, Equatable, Sendable {
         rating: String? = nil,
         fields: [FormField]? = nil,
         rows: [[String: String]]? = nil,
+        options: [ChoiceOption]? = nil,
+        group: String? = nil,
+        inputType: String? = nil,
+        value: String? = nil,
+        checked: Bool? = nil,
+        state: String? = nil,
+        required: Bool? = nil,
+        optional: Bool? = nil,
+        selected: [String]? = nil,
+        selectionState: String? = nil,
+        optionCount: Int? = nil,
+        omittedOptionCount: Int? = nil,
+        selectionLimit: String? = nil,
+        actionRole: String? = nil,
+        dangerous: Bool? = nil,
         nextActions: [String] = []
     ) {
         self.handle = handle
@@ -346,7 +415,59 @@ public struct ExtractItem: Codable, Equatable, Sendable {
         self.rating = rating
         self.fields = fields
         self.rows = rows
+        self.options = options
+        self.group = group
+        self.inputType = inputType
+        self.value = value
+        self.checked = checked
+        self.state = state
+        self.required = required
+        self.optional = optional
+        self.selected = selected
+        self.selectionState = selectionState
+        self.optionCount = optionCount
+        self.omittedOptionCount = omittedOptionCount
+        self.selectionLimit = selectionLimit
+        self.actionRole = actionRole
+        self.dangerous = dangerous
         self.nextActions = nextActions
+    }
+}
+
+public struct ChoiceOption: Codable, Equatable, Sendable {
+    public var handle: String?
+    public var label: String
+    public var inputType: String?
+    public var checked: Bool?
+    public var state: String?
+    public var value: String?
+    public var price: String?
+    public var disabled: Bool?
+    public var actionRole: String?
+    public var dangerous: Bool?
+
+    public init(
+        handle: String? = nil,
+        label: String,
+        inputType: String? = nil,
+        checked: Bool? = nil,
+        state: String? = nil,
+        value: String? = nil,
+        price: String? = nil,
+        disabled: Bool? = nil,
+        actionRole: String? = nil,
+        dangerous: Bool? = nil
+    ) {
+        self.handle = handle
+        self.label = label
+        self.inputType = inputType
+        self.checked = checked
+        self.state = state
+        self.value = value
+        self.price = price
+        self.disabled = disabled
+        self.actionRole = actionRole
+        self.dangerous = dangerous
     }
 }
 
@@ -435,12 +556,54 @@ public struct ActionResult: Codable, Equatable, Sendable {
     public var tab: TabID
     public var success: Bool
     public var detail: String?
+    public var currentTab: SafariTab?
+    public var observation: PageObservation?
 
-    public init(action: String, tab: TabID, success: Bool, detail: String?) {
+    public init(
+        action: String,
+        tab: TabID,
+        success: Bool,
+        detail: String?,
+        currentTab: SafariTab? = nil,
+        observation: PageObservation? = nil
+    ) {
         self.action = action
         self.tab = tab
         self.success = success
         self.detail = detail
+        self.currentTab = currentTab
+        self.observation = observation
+    }
+}
+
+public struct PageObservation: Codable, Equatable, Sendable {
+    public var title: String?
+    public var url: String?
+    public var readyState: String?
+    public var textSignature: String?
+    public var topDialogTitle: String?
+    public var topDialogText: String?
+    public var cartCountText: String?
+    public var cartSummary: String?
+
+    public init(
+        title: String? = nil,
+        url: String? = nil,
+        readyState: String? = nil,
+        textSignature: String? = nil,
+        topDialogTitle: String? = nil,
+        topDialogText: String? = nil,
+        cartCountText: String? = nil,
+        cartSummary: String? = nil
+    ) {
+        self.title = title
+        self.url = url
+        self.readyState = readyState
+        self.textSignature = textSignature
+        self.topDialogTitle = topDialogTitle
+        self.topDialogText = topDialogText
+        self.cartCountText = cartCountText
+        self.cartSummary = cartSummary
     }
 }
 

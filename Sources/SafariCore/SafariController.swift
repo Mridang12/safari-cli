@@ -5,13 +5,15 @@ public protocol SafariControlling {
     func listTabs() throws -> [SafariTab]
     func activeTab() throws -> SafariTab
     func open(url: String, disposition: OpenDisposition, activate: Bool) throws -> SafariTab?
+    func focus(tab: TabID) throws -> SafariTab
+    func verify(tab: TabID, expectedURLContains: String?, expectedTitleContains: String?) throws -> SafariTab
     func evaluate(tab: TabID, script: String, asJSON: Bool) throws -> String
     func snapshot(tab: TabID, type: SnapshotType, maxElements: Int, maxText: Int) throws -> PageSnapshot
     func extract(tab: TabID, type: ExtractType, maxItems: Int, maxText: Int) throws -> ExtractResult
     func findText(tab: TabID, text: String, match: TextMatchMode, maxItems: Int, linksOnly: Bool) throws -> TextMatchResult
     func text(tab: TabID?, selector: String?, element: String?) throws -> ElementText
     func html(tab: TabID?, selector: String?, element: String?) throws -> ElementHTML
-    func click(tab: TabID, selector: String?, element: String?) throws -> ActionResult
+    func click(tab: TabID, selector: String?, element: String?, confirmDestructive: Bool) throws -> ActionResult
     func type(tab: TabID, selector: String?, element: String?, text: String, clear: Bool, submit: Bool) throws -> ActionResult
     func wait(tab: TabID?, condition: WaitCondition, timeout: TimeInterval) throws -> WaitResult
     func key(tab: TabID, chord: KeyChord) throws -> ActionResult
@@ -49,7 +51,40 @@ public final class SafariController: SafariControlling {
             arguments: [url, disposition.rawValue, activate ? "true" : "false"]
         )
         let tabs = try listTabs()
+        if let expectedHost = host(from: url) {
+            return tabs.first(where: { $0.active && host(from: $0.url) == expectedHost })
+                ?? tabs.first(where: { host(from: $0.url) == expectedHost })
+                ?? tabs.first(where: \.active)
+                ?? tabs.first
+        }
         return tabs.first(where: \.active) ?? tabs.first
+    }
+
+    public func focus(tab: TabID) throws -> SafariTab {
+        _ = try runner.run(
+            SafariScripts.activateTab,
+            arguments: [String(tab.windowIndex), String(tab.tabIndex)]
+        )
+        return try tabInfo(tab)
+    }
+
+    public func verify(
+        tab: TabID,
+        expectedURLContains: String? = nil,
+        expectedTitleContains: String? = nil
+    ) throws -> SafariTab {
+        let current = try tabInfo(tab)
+        if let expectedURLContains, !expectedURLContains.isEmpty, !current.url.localizedCaseInsensitiveContains(expectedURLContains) {
+            throw SafariError.tabMismatch(
+                "Tab \(tab) URL mismatch. Expected URL containing '\(expectedURLContains)', found '\(current.url)' titled '\(current.title)'."
+            )
+        }
+        if let expectedTitleContains, !expectedTitleContains.isEmpty, !current.title.localizedCaseInsensitiveContains(expectedTitleContains) {
+            throw SafariError.tabMismatch(
+                "Tab \(tab) title mismatch. Expected title containing '\(expectedTitleContains)', found '\(current.title)' at '\(current.url)'."
+            )
+        }
+        return current
     }
 
     public func evaluate(tab: TabID, script: String, asJSON: Bool) throws -> String {
@@ -76,7 +111,10 @@ public final class SafariController: SafariControlling {
     }
 
     public func extract(tab: TabID, type: ExtractType, maxItems: Int, maxText: Int) throws -> ExtractResult {
-        try decode(
+        if type == .customizations {
+            return try collectCustomizations(tab: tab, maxText: maxText)
+        }
+        return try decode(
             ExtractResult.self,
             from: runJavaScript(
                 tab: tab,
@@ -87,6 +125,39 @@ public final class SafariController: SafariControlling {
                     maxText: maxText
                 )
             )
+        )
+    }
+
+    private func collectCustomizations(tab: TabID, maxText: Int) throws -> ExtractResult {
+        // Scroll-collect across virtualized/lazy-rendered modals so every choice group
+        // and option is captured in a single result, even when off-screen.
+        _ = try? runJavaScript(tab: tab, source: JavaScriptBuilder.customizationsScan(mode: "reset", maxText: maxText, step: 0))
+
+        var atBottom = false
+        for _ in 0..<20 {
+            let readJSON = try runJavaScript(tab: tab, source: JavaScriptBuilder.customizationsScan(mode: "read", maxText: maxText, step: 0))
+            let read = try? decoder.decode(ScrollScanRead.self, from: Data(readJSON.utf8))
+            if read?.atBottom == true {
+                atBottom = true
+                break
+            }
+            Thread.sleep(forTimeInterval: 0.18)
+        }
+        _ = atBottom
+
+        let finishJSON = try runJavaScript(tab: tab, source: JavaScriptBuilder.customizationsScan(mode: "finish", maxText: maxText, step: 0))
+        let finish = try decode(ScrollScanFinish.self, from: finishJSON)
+        let warnings = finish.items.isEmpty ? ["no customization groups found in the current modal/page"] : []
+        return ExtractResult(
+            ok: true,
+            tab: tab,
+            type: .customizations,
+            page: finish.page ?? PageInfo(title: "", url: "", readyState: ""),
+            omittedCount: 0,
+            responseBudgetChars: nil,
+            items: finish.items,
+            warnings: warnings,
+            nextActions: ["click --element <handle>", "extract --type cart", "snapshot --type interactive"]
         )
     }
 
@@ -136,15 +207,29 @@ public final class SafariController: SafariControlling {
         return ElementHTML(selector: selector, element: element, html: html)
     }
 
-    public func click(tab: TabID, selector: String?, element: String?) throws -> ActionResult {
+    public func click(tab: TabID, selector: String?, element: String?, confirmDestructive: Bool = false) throws -> ActionResult {
         let response = try decodeDOMResponse(
-            runJavaScript(tab: tab, source: JavaScriptBuilder.click(selector: selector, element: element))
+            runJavaScript(
+                tab: tab,
+                source: JavaScriptBuilder.click(
+                    selector: selector,
+                    element: element,
+                    confirmDestructive: confirmDestructive
+                )
+            )
         )
         guard response.ok else {
             try throwDOMFailure(response, selector: selector, element: element)
             throw SafariError.selectorNotFound(selector ?? element ?? "target")
         }
-        return ActionResult(action: "click", tab: tab, success: true, detail: selector ?? element)
+        return ActionResult(
+            action: "click",
+            tab: tab,
+            success: true,
+            detail: selector ?? element,
+            currentTab: try? tabInfo(tab),
+            observation: response.observation
+        )
     }
 
     public func type(
@@ -171,7 +256,14 @@ public final class SafariController: SafariControlling {
             try throwDOMFailure(response, selector: selector, element: element)
             throw SafariError.selectorNotFound(selector ?? element ?? "target")
         }
-        return ActionResult(action: "type", tab: tab, success: true, detail: selector ?? element)
+        return ActionResult(
+            action: "type",
+            tab: tab,
+            success: true,
+            detail: selector ?? element,
+            currentTab: try? tabInfo(tab),
+            observation: response.observation
+        )
     }
 
     public func wait(tab: TabID?, condition: WaitCondition, timeout: TimeInterval) throws -> WaitResult {
@@ -202,7 +294,7 @@ public final class SafariController: SafariControlling {
             SafariScripts.keyStroke(chord),
             arguments: [String(tab.windowIndex), String(tab.tabIndex)]
         )
-        return ActionResult(action: "key", tab: tab, success: true, detail: chord.key)
+        return ActionResult(action: "key", tab: tab, success: true, detail: chord.key, currentTab: try? tabInfo(tab))
     }
 
     public func navigate(tab: TabID, action: NavigationAction) throws -> ActionResult {
@@ -217,7 +309,7 @@ public final class SafariController: SafariControlling {
         }
 
         _ = try runJavaScript(tab: tab, source: source)
-        return ActionResult(action: action.rawValue, tab: tab, success: true, detail: nil)
+        return ActionResult(action: action.rawValue, tab: tab, success: true, detail: nil, currentTab: try? tabInfo(tab))
     }
 
     public func closeTab(tab: TabID) throws -> ActionResult {
@@ -258,6 +350,21 @@ public final class SafariController: SafariControlling {
             SafariScripts.doJavaScript,
             arguments: [String(tab.windowIndex), String(tab.tabIndex), source]
         )
+    }
+
+    private func tabInfo(_ tab: TabID) throws -> SafariTab {
+        let tabs = try listTabs()
+        guard let current = tabs.first(where: { $0.id == tab }) else {
+            throw SafariError.staleTab("Tab \(tab) no longer exists. Run `safari-cli tabs --json` and choose the current tab id.")
+        }
+        return current
+    }
+
+    private func host(from url: String) -> String? {
+        guard let host = URL(string: url)?.host?.lowercased() else {
+            return nil
+        }
+        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }
 
     private func decode<T: Decodable>(_ type: T.Type, from json: String) throws -> T {
@@ -341,10 +448,23 @@ private struct DOMResponse: Decodable {
     var html: String?
     var error: String?
     var message: String?
+    var actionRole: String?
+    var observation: PageObservation?
 }
 
 private struct WaitCheckResponse: Decodable {
     var ok: Bool
+}
+
+private struct ScrollScanRead: Decodable {
+    var ok: Bool
+    var atBottom: Bool?
+}
+
+private struct ScrollScanFinish: Decodable {
+    var ok: Bool
+    var page: PageInfo?
+    var items: [ExtractItem]
 }
 
 private struct JavaScriptFailure: Decodable {

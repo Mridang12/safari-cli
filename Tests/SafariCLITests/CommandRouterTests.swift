@@ -106,6 +106,34 @@ final class CommandRouterTests: XCTestCase {
         XCTAssertTrue(output.contains(#""handle":"e1""#))
     }
 
+    func testFocusCommandActivatesTab() {
+        let harness = RouterHarness()
+
+        let code = harness.router.run(["focus", "--tab", "w1t1", "--json"])
+
+        XCTAssertEqual(code, 0)
+        XCTAssertEqual(harness.controller.focused, TabID(windowIndex: 1, tabIndex: 1))
+        XCTAssertTrue(harness.stdout.joined(separator: "\n").contains(#""id":"w1t1""#))
+    }
+
+    func testExpectedURLGuardRunsBeforeAction() {
+        let harness = RouterHarness()
+        harness.controller.verifyError = SafariError.tabMismatch("wrong tab")
+
+        let code = harness.router.run([
+            "snapshot",
+            "--tab",
+            "w1t1",
+            "--expect-url-contains",
+            "doordash.com",
+            "--json",
+        ])
+
+        XCTAssertEqual(code, 1)
+        XCTAssertTrue(harness.stderr.joined(separator: "\n").contains(#""error":"tab_mismatch""#))
+        XCTAssertEqual(harness.controller.verifyCalls.first?.expectedURLContains, "doordash.com")
+    }
+
     func testClickTextRequiresIndexWhenAmbiguous() {
         let harness = RouterHarness()
         harness.controller.textMatches = [
@@ -144,6 +172,9 @@ private final class MockController: SafariControlling {
     var tabs: [SafariTab] = []
     var typed: (tab: TabID, selector: String?, element: String?, text: String, clear: Bool, submit: Bool)?
     var clicked: (tab: TabID, selector: String?, element: String?)?
+    var focused: TabID?
+    var verifyCalls: [(tab: TabID, expectedURLContains: String?, expectedTitleContains: String?)] = []
+    var verifyError: Error?
     var textMatches: [SnapshotElement] = [
         SnapshotElement(handle: "e1", role: "link", tag: "a", text: "Example", href: "https://example.com")
     ]
@@ -172,6 +203,33 @@ private final class MockController: SafariControlling {
 
     func open(url: String, disposition: OpenDisposition, activate: Bool) throws -> SafariTab? {
         try activeTab()
+    }
+
+    func focus(tab: TabID) throws -> SafariTab {
+        focused = tab
+        return SafariTab(
+            id: tab,
+            windowIndex: tab.windowIndex,
+            tabIndex: tab.tabIndex,
+            active: true,
+            title: "Example",
+            url: "https://example.com"
+        )
+    }
+
+    func verify(tab: TabID, expectedURLContains: String?, expectedTitleContains: String?) throws -> SafariTab {
+        verifyCalls.append((tab, expectedURLContains, expectedTitleContains))
+        if let verifyError {
+            throw verifyError
+        }
+        return SafariTab(
+            id: tab,
+            windowIndex: tab.windowIndex,
+            tabIndex: tab.tabIndex,
+            active: true,
+            title: "Example",
+            url: "https://example.com"
+        )
     }
 
     func evaluate(tab: TabID, script: String, asJSON: Bool) throws -> String {
@@ -228,7 +286,7 @@ private final class MockController: SafariControlling {
         ElementHTML(selector: selector, element: element, html: "<html></html>")
     }
 
-    func click(tab: TabID, selector: String?, element: String?) throws -> ActionResult {
+    func click(tab: TabID, selector: String?, element: String?, confirmDestructive: Bool) throws -> ActionResult {
         clicked = (tab, selector, element)
         return ActionResult(action: "click", tab: tab, success: true, detail: selector ?? element)
     }

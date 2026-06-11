@@ -41,7 +41,8 @@ For result pages, use `extract`:
 
 - Use `--json` for compact machine-readable output.
 - Add `--pretty` for human-readable JSON.
-- Tab ids come from `tabs` and look like `w1t2`.
+- Tab ids come from `tabs` and look like `w1t2`. They are positional, so agent workflows should prefer `open --new-window`, keep the returned tab id, and use `focus --tab <id>` after user focus changes.
+- Page commands accept `--expect-url-contains` and `--expect-title-contains` to fail safely before acting on a tab that no longer matches the expected page.
 - Element handles come from `snapshot`, `extract`, or `find-text` and look like `e17`.
 - State-changing commands require `--tab`.
 - `snapshot` stores namespaced page metadata so handles can be reused until the page changes or reloads.
@@ -54,10 +55,11 @@ safari-cli status [--json] [--pretty]
 safari-cli open --url <url> [--new-tab|--new-window] [--activate] [--json] [--pretty]
 safari-cli tabs [--json] [--pretty]
 safari-cli active [--json] [--pretty]
+safari-cli focus --tab <id> [--expect-url-contains <text>] [--expect-title-contains <text>] [--json] [--pretty]
 safari-cli eval --tab <id> --js <script> [--json]
 
 safari-cli snapshot --tab <id> [--type all|interactive|links|forms|cards|prices|headings] [--max-elements <n>] [--max-text <n>] [--json] [--pretty]
-safari-cli extract --tab <id> --type links|forms|cards|prices|tables [--max-items <n>] [--max-text <n>] [--json] [--pretty]
+safari-cli extract --tab <id> --type links|forms|cards|controls|customizations|cart|prices|tables [--max-items <n>] [--max-text <n>] [--json] [--pretty]
 
 safari-cli find-text --tab <id> --text <text> [--match exact|contains|prefix|regex] [--links-only] [--json] [--pretty]
 safari-cli click-text --tab <id> --text <text> [--match exact|contains|prefix|regex] [--index <n>] [--json] [--pretty]
@@ -74,6 +76,10 @@ safari-cli wait-loaded --tab <id> [--timeout <duration>] [--json] [--pretty]
 safari-cli wait-text --tab <id> --text <text> [--timeout <duration>] [--json] [--pretty]
 safari-cli wait-results-changed --tab <id> --since-snapshot <id> [--timeout <duration>] [--json] [--pretty]
 safari-cli wait-network-idle --tab <id> [--idle <duration>] [--timeout <duration>] [--json] [--pretty]
+safari-cli wait-dom-changed --tab <id> --since-signature <text> [--timeout <duration>] [--json] [--pretty]
+safari-cli wait-modal-open --tab <id> [--timeout <duration>] [--json] [--pretty]
+safari-cli wait-modal-closed --tab <id> [--timeout <duration>] [--json] [--pretty]
+safari-cli wait-cart-count-changed --tab <id> --from <text> [--timeout <duration>] [--json] [--pretty]
 
 safari-cli screenshot --output <path> [--tab <id>|--window <index>] [--json] [--pretty]
 safari-cli reload --tab <id> [--json] [--pretty]
@@ -84,7 +90,7 @@ safari-cli close-tab --tab <id> [--json] [--pretty]
 
 ## Snapshot and handles
 
-`snapshot` returns a compact page observation with page metadata, visible elements, handles, roles, text, links, form hints, bounding boxes, selector fallbacks, warnings, and next-action hints.
+`snapshot` returns a compact page observation with page metadata, visible elements, handles, roles, text, links, form hints, warnings, and next-action hints. Snapshot and extraction responses enforce a response-size budget; when dense pages exceed it, JSON output includes `omittedCount`, `responseBudgetChars`, and a warning so agents can narrow with `--type`, `find-text`, or `text`.
 
 ```sh
 ./bin/safari-cli snapshot --tab w1t1 --type interactive --json --pretty
@@ -106,6 +112,9 @@ If a handle becomes stale after navigation or a page re-render, run `snapshot` a
 - `links`: visible links with text, href, handles, and action hints.
 - `forms`: visible forms and fields, labels, placeholders, required state, and input handles.
 - `cards`: repeated result/listing-like containers with titles, text snippets, links, prices, ratings, and handles.
+- `controls`: visible controls with labels, groups, input types, checked state, and action hints.
+- `customizations`: modal-scoped choice groups for product options and order modifiers. Automatically scrolls through virtualized/lazy-rendered modals so a single call returns every group and option. Every group is always represented (selected options are never dropped under the response budget); each group reports `selectionState`, `optional`, `selected`, and per-option `state` ("selected"/"not_selected"). An optional add-on left `not_selected` means it is absent.
+- `cart`: generic cart/bag/order-summary regions with item text, controls, action roles, and dangerous-action flags.
 - `prices`: currency-looking snippets with nearby context.
 - `tables`: visible table rows with header-derived keys.
 
